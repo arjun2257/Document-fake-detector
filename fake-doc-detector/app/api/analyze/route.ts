@@ -1,13 +1,17 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
+// Ensure your API Key is set in Vercel Environment Variables
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File;
-    if (!file) return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
+
+    if (!file) {
+      return NextResponse.json({ error: "No file provided" }, { status: 400 });
+    }
 
     const buffer = await file.arrayBuffer();
     const base64File = Buffer.from(buffer).toString("base64");
@@ -15,13 +19,18 @@ export async function POST(req: Request) {
     const model = genAI.getGenerativeModel({ model: "gemini-1.5-pro" });
 
     const prompt = `
-      Analyze this document for potential fraud. Provide a JSON response with the following:
-      1. font_score (0-100): 0 if fonts are consistent, 100 if fonts look tampered/mismatched.
-      2. grammar_score (0-100): 0 if perfect, 100 if suspicious errors.
-      3. metadata_warning: Any digital artifacts or editing signs.
-      4. final_percentage: Overall probability that this document is fake.
-      5. reasoning: A short explanation of the findings.
-      Return ONLY valid JSON.
+      Perform a forensic analysis on this document. Check for:
+      1. Font consistency (mismatched weights or styles).
+      2. Grammar and linguistic errors typical of fraud.
+      3. Digital tampering artifacts.
+      
+      Return ONLY a JSON object with:
+      {
+        "font_score": 0-100,
+        "grammar_score": 0-100,
+        "final_percentage": 0-100,
+        "reasoning": "string explanation"
+      }
     `;
 
     const result = await model.generateContent([
@@ -29,12 +38,16 @@ export async function POST(req: Request) {
       { inlineData: { data: base64File, mimeType: file.type } },
     ]);
 
-    const responseText = result.response.text();
-    const cleanedJson = responseText.replace(/```json|
-```/g, "");
-    return NextResponse.json(JSON.parse(cleanedJson));
+    const response = await result.response;
+    const text = response.text();
+    
+    // Clean code blocks and parse JSON safely
+    const cleanedJson = text.replace(/```json|```/g, "").trim();
+    const data = JSON.parse(cleanedJson);
 
+    return NextResponse.json(data);
   } catch (error) {
+    console.error("Analysis Error:", error);
     return NextResponse.json({ error: "Analysis failed" }, { status: 500 });
   }
 }
